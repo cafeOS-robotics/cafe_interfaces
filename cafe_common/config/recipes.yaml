@@ -1,0 +1,45 @@
+# 350ml 컵 1잔 기준. 위에서 아래로 투입한다. (투입 순서는 임시값, 로봇팔 담당과 확인 필요)
+RCP-COLDBREW:
+  name: 콜드브루
+  steps:
+    - {material: MAT-010, qty: 100}
+    - {material: MAT-001, qty: 60}
+    - {material: MAT-002, qty: 140}
+RCP-COLDBREW-LATTE:
+  name: 콜드브루 라떼
+  steps:
+    - {material: MAT-010, qty: 100}
+    - {material: MAT-001, qty: 60}
+    - {material: MAT-003, qty: 140}
+RCP-VANILLA-COLDBREW-LATTE:
+  name: 바닐라 콜드브루 라떼
+  steps:
+    - {material: MAT-010, qty: 100}
+    - {material: MAT-005, qty: 20}
+    - {material: MAT-001, qty: 60}
+    - {material: MAT-003, qty: 120}
+RCP-LEMON-ADE:
+  name: 레몬에이드
+  steps:
+    - {material: MAT-010, qty: 100}
+    - {material: MAT-006, qty: 40}
+    - {material: MAT-004, qty: 160}
+RCP-GRAPEFRUIT-ADE:
+  name: 자몽에이드
+  steps:
+    - {material: MAT-010, qty: 100}
+    - {material: MAT-007, qty: 40}
+    - {material: MAT-004, qty: 160}
+RCP-BLUE-LEMON-ADE:
+  name: 블루 레몬에이드
+  steps:
+    - {material: MAT-010, qty: 100}
+    - {material: MAT-006, qty: 30}
+    - {material: MAT-008, qty: 10}
+    - {material: MAT-004, qty: 160}
+RCP-STRAWBERRY-LATTE:
+  name: 딸기라떼
+  steps:
+    - {material: MAT-010, qty: 80}
+    - {material: MAT-009, qty: 50}
+    - {material: MAT-003, qty: 150}

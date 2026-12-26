@@ -1,0 +1,11 @@
+# 재료 코드. 다른 이름(MAT-WATER 등)은 쓰지 않는다.
+MAT-001: {name: 콜드브루 원액, unit: ml}
+MAT-002: {name: 물, unit: ml}
+MAT-003: {name: 우유, unit: ml}
+MAT-004: {name: 탄산수, unit: ml}
+MAT-005: {name: 바닐라 시럽, unit: ml}
+MAT-006: {name: 레몬 베이스, unit: ml}
+MAT-007: {name: 자몽 베이스, unit: ml}
+MAT-008: {name: 블루큐라소 시럽(무알코올), unit: ml}
+MAT-009: {name: 딸기 베이스, unit: ml}
+MAT-010: {name: 얼음, unit: g}

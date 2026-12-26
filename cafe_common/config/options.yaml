@@ -1,0 +1,25 @@
+# 주문 옵션. 기존 레시피에 변동을 준다.
+#   menus: 가능한 메뉴 (all = 전 메뉴)   group: 같은 group끼리는 함께 고를 수 없음
+#   changes: add = 1회당 더할 양, scale = 곱할 비율 (0이면 단계 삭제)
+#            material이 목록이면 레시피에 들어 있는 첫 재료에 적용
+OPT-EXTRA-SHOT:
+  name: 샷 추가
+  max_count: 2          # 임시값
+  menus: [RCP-COLDBREW, RCP-COLDBREW-LATTE, RCP-VANILLA-COLDBREW-LATTE]
+  changes:              # 30ml는 임시값. 넘침을 막으려고 물이나 우유를 같은 양만큼 줄인다.
+    - {material: MAT-001, add: 30}
+    - {material: [MAT-002, MAT-003], add: -30}
+OPT-NO-ICE:
+  name: 얼음 제거
+  max_count: 1
+  menus: all
+  group: ice
+  changes:
+    - {material: MAT-010, scale: 0}
+OPT-LESS-ICE:
+  name: 얼음 적게
+  max_count: 1
+  menus: all
+  group: ice
+  changes:
+    - {material: MAT-010, scale: 0.5}

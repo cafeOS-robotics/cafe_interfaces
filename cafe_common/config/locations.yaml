@@ -1,0 +1,3 @@
+# 자리와 위치 코드. 실제 좌표는 핑키, 로봇팔 담당이 각자 관리한다.
+tables: [TABLE-01, TABLE-02, TABLE-03]    # 자리 수는 임시값
+pickup: LOC-HANDOFF-01

@@ -1,0 +1,4 @@
+# 키오스크 주문. 내용은 JSON 문자열이며 형식은 README 참고
+string request
+---
+string response

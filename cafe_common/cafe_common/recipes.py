@@ -18,7 +18,7 @@ def _config_dir():
 
 @lru_cache(maxsize=None)
 def load(name):
-    """config/<name>.yaml 내용을 돌려준다. (materials, recipes, options, locations)"""
+    """config/<name>.yaml 내용을 돌려준다. 예: load('materials')"""
     with open(_config_dir() / f'{name}.yaml', encoding='utf-8') as file:
         return yaml.safe_load(file)
 
@@ -62,3 +62,11 @@ def build_steps(menu, options=()):
         {'material': m, 'qty': qty, 'unit': materials[m]['unit']}
         for m, qty in amounts.items() if qty > 0
     ]
+
+
+def split_steps(steps):
+    """투입 단계를 (OMX 몫, 로봇팔 몫)으로 나눈다."""
+    materials = load('materials')
+    omx = [s for s in steps if materials[s['material']].get('by') == 'OMX']
+    arm = [s for s in steps if s not in omx]
+    return omx, arm

@@ -1,4 +1,4 @@
-# 로봇팔, 핑키 공용 작업. 내용은 JSON 문자열이며 형식은 README 참고
+# 로봇 작업과 로봇 간 요청. 내용은 JSON 문자열이며 형식은 README 참고
 string goal
 ---
 string result

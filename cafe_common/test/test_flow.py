@@ -15,7 +15,9 @@ from std_msgs.msg import String
 from cafe_common import messages, names
 from cafe_common.fake.arm import FakeArm
 from cafe_common.fake.cafeos import FakeCafeOS
+from cafe_common.fake.omx import FakeOmx
 from cafe_common.fake.serving import FakeServing
+from cafe_common.recipes import load
 
 
 class System:
@@ -24,25 +26,28 @@ class System:
     def __init__(self):
         System.domain += 1    # 시험끼리 섞이지 않게 분리
         rclpy.init(domain_id=System.domain)
-        self.arm, self.serving, self.cafeos = FakeArm(), FakeServing(), FakeCafeOS()
-        for robot in (self.arm, self.serving):
+        self.arm, self.omx, self.serving = FakeArm(), FakeOmx(), FakeServing()
+        self.cafeos = FakeCafeOS()
+        for robot in (self.arm, self.omx, self.serving):
             robot.set_parameters([Parameter('step_sec', value=0.05)])
         self.calls = []
-        for robot in (self.arm, self.serving):
+        for robot in (self.arm, self.omx, self.serving):
             self._record(robot)
         self.client = rclpy.create_node('test_client')
         self.states = []
         self.client.create_subscription(String, names.ORDER_STATUS, self._on_status, 10)
         self.order_client = self.client.create_client(JsonCall, names.ORDER_SERVICE)
         self.arm_client = ActionClient(self.client, JsonTask, names.ARM_TASK)
+        self.request_client = ActionClient(self.client, JsonTask, names.REQUEST)
         self.executor = MultiThreadedExecutor(8)
-        self.nodes = [self.arm, self.serving, self.cafeos, self.client]
+        self.nodes = [self.arm, self.omx, self.serving, self.cafeos, self.client]
         for node in self.nodes:
             self.executor.add_node(node)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)
         self.thread.start()
         assert self.order_client.wait_for_service(10)
         assert self.arm_client.wait_for_server(10)
+        assert self.request_client.wait_for_server(10)
 
     def _record(self, robot):
         original = robot.execute_task
@@ -78,8 +83,8 @@ class System:
             time.sleep(0.02)
         pytest.fail(f'끝나지 않음: {self.states}')
 
-    def make(self, text):
-        handle = self.wait(self.arm_client.send_goal_async(JsonTask.Goal(goal=text)))
+    def make(self, text, client=None):
+        handle = self.wait((client or self.arm_client).send_goal_async(JsonTask.Goal(goal=text)))
         return messages.parse_result(self.wait(handle.get_result_async()).result.result)
 
     def close(self):
@@ -108,8 +113,11 @@ def test_order_to_serving(system):
         assert system.finish(order['order_id'])['state'] == names.DONE
         assert [s['state'] for s in system.states if s['order_id'] == order['order_id']] == [
             names.RECEIVED, names.MAKING, names.READY, names.SERVING, names.DONE]
-    assert [c['task'] for c in system.calls] == [
-        names.MAKE, names.GO_PICKUP, names.LOAD, names.DELIVER] * 2
+    without_ice = [names.MAKE, names.GO_PICKUP, names.LOAD, names.DELIVER]
+    with_ice = [names.ADD, names.BRING, names.MAKE, names.CLEAR,
+                names.GO_PICKUP, names.LOAD, names.DELIVER]
+    assert [c['task'] for c in system.calls] == without_ice + with_ice
+    assert system.calls[0]['cup_location'] is None
     assert system.calls[0]['steps'] == [
         {'material': 'MAT-001', 'qty': 90, 'unit': 'ml'},
         {'material': 'MAT-002', 'qty': 110, 'unit': 'ml'}]
@@ -124,8 +132,11 @@ def test_rejects_bad_order(system):
 
 
 @pytest.mark.parametrize('robot, task, expected', [
-    ('arm', names.MAKE, [names.MAKE]),
-    ('serving', names.GO_PICKUP, [names.MAKE, names.GO_PICKUP]),
+    ('omx', names.ADD, [names.ADD, names.BRING]),
+    ('arm', names.BRING, [names.ADD, names.BRING]),
+    ('omx', names.CLEAR, [names.ADD, names.BRING, names.MAKE, names.CLEAR]),
+    ('serving', names.GO_PICKUP,
+     [names.ADD, names.BRING, names.MAKE, names.CLEAR, names.GO_PICKUP]),
 ])
 def test_failure_holds(system, robot, task, expected):
     getattr(system, robot).set_parameters([Parameter('fail_task', value=task)])
@@ -154,3 +165,54 @@ def test_lost_robot_holds(system, monkeypatch):
     monkeypatch.setattr(system.arm, '_publish', lambda: None)
     order = system.order(messages.make_order('RCP-COLDBREW', 'TABLE-01'))
     assert system.finish(order['order_id'])['error'] == 'ROBOT_LOST'
+
+
+def test_decoration(system, monkeypatch):
+    monkeypatch.setitem(load('recipes')['RCP-LEMON-ADE'], 'decoration', 'DECO-LEMON-SLICE')
+    order = system.order(messages.make_order('RCP-LEMON-ADE', 'TABLE-01'))
+    assert system.finish(order['order_id'])['state'] == names.DONE
+    assert [c['task'] for c in system.calls] == [
+        names.ADD, names.BRING, names.MAKE, names.CLEAR, names.DECORATE, names.BRING,
+        names.GO_PICKUP, names.LOAD, names.CLEAR, names.DELIVER]
+
+
+def test_without_omx(system):
+    system.cafeos.set_parameters([Parameter('use_omx', value=False)])
+    order = system.order(messages.make_order('RCP-COLDBREW', 'TABLE-01'))
+    assert system.finish(order['order_id'])['state'] == names.DONE
+    assert [c['task'] for c in system.calls] == [
+        names.MAKE, names.GO_PICKUP, names.LOAD, names.DELIVER]
+    assert len(system.calls[0]['steps']) == 3
+
+
+def test_request_needs_active_task(system):
+    parent = {'task_id': 'OLD', 'order_id': 'OLD'}
+    text = messages.make_request(
+        parent, 1, names.OMX, names.ARM, names.BRING, names.CUP, 'LOC-ASSIST-01')
+    assert system.make(text, system.request_client)['error'] == 'REQUEST_NOT_ALLOWED'
+    assert not system.calls
+
+
+def test_request_to_busy_robot_fails(system):
+    """서로 동시에 기다려도 멈춰 서지 않고 HOLD로 끝난다."""
+    original = system.arm.execute_task
+
+    def execute(goal, feedback, cancelled):
+        if goal['task'] == names.BRING:
+            system.arm.request(names.OMX, names.CLEAR, names.CUP, goal['location'])
+        return original(goal, feedback, cancelled)
+    system.arm.execute_task = execute
+    order = system.order(messages.make_order('RCP-COLDBREW', 'TABLE-01'))
+    assert system.finish(order['order_id'])['error'] == 'ROBOT_BUSY'
+
+
+def test_cancel_reaches_requested_robot(system):
+    """OMX 작업이 시간 초과되면 OMX가 요청한 로봇팔 동작도 취소된다."""
+    system.arm.set_parameters([Parameter('step_sec', value=2.0)])
+    system.cafeos.set_parameters([Parameter('task_timeout_sec', value=1.0)])
+    order = system.order(messages.make_order('RCP-COLDBREW', 'TABLE-01'))
+    assert system.finish(order['order_id'])['state'] == names.HOLD
+    end = time.time() + 5
+    while system.arm._error is None and time.time() < end:
+        time.sleep(0.05)
+    assert system.arm._error == 'CANCELLED'

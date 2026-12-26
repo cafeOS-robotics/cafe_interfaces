@@ -10,15 +10,15 @@ import time
 import rclpy
 from cafe_interfaces.action import JsonTask
 from cafe_interfaces.srv import JsonCall
-from rclpy.action import ActionClient
+from rclpy.action import ActionClient, ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 from std_msgs.msg import String
 
 from cafe_common import messages, names
 from cafe_common.errors import CafeError, MessageError, TaskFailed
-from cafe_common.recipes import build_steps, load
-from cafe_common.task_server import spin
+from cafe_common.recipes import build_steps, load, split_steps
+from cafe_common.task_server import call_task, spin
 
 
 class FakeCafeOS(Node):
@@ -27,6 +27,7 @@ class FakeCafeOS(Node):
         super().__init__('fake_cafeos')
         self.declare_parameter('task_timeout_sec', 120.0)
         self.declare_parameter('used_tolerance', 0.1)    # 투입 오차 허용 비율 (임시값)
+        self.declare_parameter('use_omx', True)          # False면 로봇팔이 전부 한다
         group = ReentrantCallbackGroup()
         # 다시 켜도 번호가 겹치지 않게 시작 시각을 넣는다. 겹치면 로봇이 이전 결과를 돌려준다.
         self._prefix = time.strftime('ORD-%Y%m%d-%H%M%S')
@@ -37,8 +38,10 @@ class FakeCafeOS(Node):
         self._held = False
         self._seen = {}
         self._pub = self.create_publisher(String, names.ORDER_STATUS, 10)
+        self._active = {}    # 액션 이름 -> 진행 중인 task_id
         self._robots = {
-            names.ARM_TASK: names.ARM_STATUS, names.SERVING_TASK: names.SERVING_STATUS}
+            names.ARM_TASK: names.ARM_STATUS, names.OMX_TASK: names.OMX_STATUS,
+            names.SERVING_TASK: names.SERVING_STATUS}
         self._task_clients = {
             name: ActionClient(self, JsonTask, name, callback_group=group)
             for name in self._robots}
@@ -48,6 +51,9 @@ class FakeCafeOS(Node):
                 callback_group=group)
         self.create_service(
             JsonCall, names.ORDER_SERVICE, self._on_order, callback_group=group)
+        self._request_server = ActionServer(
+            self, JsonTask, names.REQUEST, self._on_request, callback_group=group,
+            cancel_callback=lambda _: CancelResponse.ACCEPT)
         self.create_timer(names.STATUS_PERIOD_SEC, self._repeat, callback_group=group)
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -70,6 +76,31 @@ class FakeCafeOS(Node):
         self._orders.put(order)
         response.response = messages.make_order_response(order['order_id'])
         return response
+
+    def _on_request(self, handle):
+        """로봇의 요청을 확인하고 상대 로봇에게 전달한다."""
+        actions = {names.ARM: names.ARM_TASK, names.OMX: names.OMX_TASK}
+        request_id = None
+        try:
+            request = messages.parse_request(handle.request.goal)
+            request_id = request['request_id']
+            if self._active.get(actions[request['from']]) != request['parent_task_id']:
+                raise TaskFailed('REQUEST_NOT_ALLOWED', '진행 중인 작업의 요청이 아닙니다')
+            self.get_logger().info(
+                f'요청 전달 {request["from"]} -> {request["to"]}: '
+                f'{request["task"]} {request["item"]}')
+            self._call(actions[request['to']], messages.request_to_task(request),
+                       lambda: handle.is_cancel_requested)
+            text = messages.make_result(request_id)
+        except CafeError as error:
+            text = messages.make_result(request_id, error.code, error.detail)
+        if messages.parse_result(text)['success']:
+            handle.succeed()
+        elif handle.is_cancel_requested:
+            handle.canceled()
+        else:
+            handle.abort()
+        return JsonTask.Result(result=text)
 
     def _on_status(self, topic, msg):
         try:
@@ -113,16 +144,30 @@ class FakeCafeOS(Node):
     def _process(self, order):
         order_id = order['order_id']
         steps = build_steps(order['menu'], order['options'])
-        pickup = load('locations')['pickup']
+        decoration = load('recipes')[order['menu']].get('decoration')
+        pickup, assist = load('locations')['pickup'], load('locations')['assist']
+        use_omx = self.get_parameter('use_omx').value
+
+        def run(action, task, **fields):
+            return self._call(action, messages.make_task(order_id, task, **fields))
 
         self._set(order_id, names.MAKING)
-        result = self._call(names.ARM_TASK, order_id, names.MAKE, steps=steps)
-        self._check_used(steps, result['used'])
+        omx_steps, arm_steps = split_steps(steps) if use_omx else ([], steps)
+        used, cup = [], None    # cup: OMX 쪽에 컵이 있으면 그 위치
+        if omx_steps:
+            used += run(names.OMX_TASK, names.ADD, steps=omx_steps, location=assist)['used']
+            cup = assist
+        used += run(names.ARM_TASK, names.MAKE, steps=arm_steps, cup_location=cup)['used']
+        self._check_used(steps, used)
+        cup = None
+        if decoration and use_omx:
+            run(names.OMX_TASK, names.DECORATE, decoration=decoration, location=assist)
+            cup = assist
         self._set(order_id, names.READY)
-        self._call(names.SERVING_TASK, order_id, names.GO_PICKUP, location=pickup)
-        self._call(names.ARM_TASK, order_id, names.LOAD, location=pickup)
+        run(names.SERVING_TASK, names.GO_PICKUP, location=pickup)
+        run(names.ARM_TASK, names.LOAD, location=pickup, cup_location=cup)
         self._set(order_id, names.SERVING)
-        self._call(names.SERVING_TASK, order_id, names.DELIVER, table=order['table'])
+        run(names.SERVING_TASK, names.DELIVER, table=order['table'])
         self._set(order_id, names.DONE)
 
     def _check_used(self, steps, used):
@@ -136,36 +181,36 @@ class FakeCafeOS(Node):
                 abs(actual[m] - qty) > qty * tolerance for m, qty in target.items()):
             raise TaskFailed('AMOUNT_OUT_OF_RANGE', str(actual))
 
-    def _call(self, action, order_id, task, **fields):
-        """작업을 한 번만 보내고 결과를 기다린다. 자동 재시도는 하지 않는다."""
+    def _call(self, action, text, cancelled=lambda: False):
+        """작업을 보내고 결과를 기다린다. 자동 재시도는 하지 않는다."""
         client, topic = self._task_clients[action], self._robots[action]
-        text = messages.make_task(order_id, task, **fields)
+        goal = messages.parse_task(text)
         if not client.wait_for_server(10.0):
             raise TaskFailed('ROBOT_NOT_FOUND', action)
         start = time.monotonic()
-        deadline = start + self.get_parameter('task_timeout_sec').value
+        limit = self.get_parameter('task_timeout_sec').value
 
-        def wait(future, handle=None):
-            done = threading.Event()
-            future.add_done_callback(lambda _: done.set())
-            while not done.wait(0.1):
-                now = time.monotonic()
-                lost = now - max(self._seen.get(topic, 0), start) > names.STATUS_TIMEOUT_SEC
-                if lost or now > deadline:
-                    if handle:
-                        handle.cancel_goal_async()
-                    raise TaskFailed('ROBOT_LOST' if lost else 'TIMEOUT', task)
-            return future.result()
+        def check(waited):
+            if cancelled():
+                raise TaskFailed('CANCELLED')
+            if self._held:
+                raise TaskFailed('SYSTEM_HOLD')
+            silent = time.monotonic() - max(self._seen.get(topic, 0), start)
+            if silent > names.STATUS_TIMEOUT_SEC:
+                raise TaskFailed('ROBOT_LOST', action)
+            if waited > limit:
+                raise TaskFailed('TIMEOUT', goal['task_id'])
 
-        handle = wait(client.send_goal_async(JsonTask.Goal(goal=text)))
-        if not handle.accepted:
-            raise TaskFailed('GOAL_REJECTED', task)
-        result = messages.parse_result(
-            wait(handle.get_result_async(), handle).result.result, task)
+        previous = self._active.get(action)
+        self._active[action] = goal['task_id']
+        try:
+            result = messages.parse_result(call_task(client, text, check), goal['task'])
+        finally:
+            self._active[action] = previous    # 바쁜 로봇이 거절한 경우 원래 작업으로 되돌린다
         if not result['success']:
-            raise TaskFailed(result['error'], result.get('detail', ''))
-        if result['task_id'] != messages.parse_task(text)['task_id']:
-            raise TaskFailed('TASK_ID_MISMATCH', task)
+            raise TaskFailed(result['error'], result.get('detail') or goal['task_id'])
+        if result['task_id'] != goal['task_id']:
+            raise TaskFailed('TASK_ID_MISMATCH', goal['task_id'])
         return result
 
 

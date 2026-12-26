@@ -6,7 +6,7 @@ package_name = 'cafe_common'
 
 setup(
     name=package_name,
-    version='0.1.0',
+    version='0.2.0',
     packages=find_packages(exclude=['test']),
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
@@ -26,6 +26,7 @@ setup(
             'fake_kiosk = cafe_common.fake.kiosk:main',
             'fake_cafeos = cafe_common.fake.cafeos:main',
             'fake_arm = cafe_common.fake.arm:main',
+            'fake_omx = cafe_common.fake.omx:main',
             'fake_serving = cafe_common.fake.serving:main',
         ],
     },

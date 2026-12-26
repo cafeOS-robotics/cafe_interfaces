@@ -1,3 +1,4 @@
+# by: OMX = OMX가 넣는 재료. 없으면 로봇팔이 넣는다. OMX 재료는 레시피 맨 앞에 있어야 한다.
 # 재료 코드. 다른 이름(MAT-WATER 등)은 쓰지 않는다.
 MAT-001: {name: 콜드브루 원액, unit: ml}
 MAT-002: {name: 물, unit: ml}
@@ -8,4 +9,4 @@ MAT-006: {name: 레몬 베이스, unit: ml}
 MAT-007: {name: 자몽 베이스, unit: ml}
 MAT-008: {name: 블루큐라소 시럽(무알코올), unit: ml}
 MAT-009: {name: 딸기 베이스, unit: ml}
-MAT-010: {name: 얼음, unit: g}
+MAT-010: {name: 얼음, unit: g, by: OMX}

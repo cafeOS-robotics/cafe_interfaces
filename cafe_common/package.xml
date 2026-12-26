@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>cafe_common</name>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <description>cafeOS 공용 이름, 메시지 검사, 레시피 표, 가짜 노드</description>
   <maintainer email="cse1598@users.noreply.github.com">cse1598</maintainer>
   <license>TODO: License declaration</license>

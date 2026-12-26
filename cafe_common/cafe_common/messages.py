@@ -7,6 +7,9 @@ from cafe_common import names
 from cafe_common.errors import MessageError
 from cafe_common.recipes import build_steps, load
 
+ALL_TASKS = tuple(dict.fromkeys(
+    names.ARM_TASKS + names.OMX_TASKS + names.SERVING_TASKS))
+
 
 def dumps(data):
     return json.dumps(data, ensure_ascii=False)
@@ -100,7 +103,7 @@ def parse_order_response(text):
 # ---------- 작업 (액션) ----------
 
 def make_task(order_id, task, **fields):
-    """CafeOS용. MAKE는 steps, LOAD와 GO_PICKUP은 location, DELIVER는 table이 필요하다."""
+    """CafeOS용. 작업별 필요한 항목은 README 참고."""
     suffix = {names.GO_PICKUP: 'PICKUP'}.get(task, task)
     text = dumps({'task_id': f'{order_id}-{suffix}', 'order_id': order_id,
                   'task': task, **fields})
@@ -108,28 +111,66 @@ def make_task(order_id, task, **fields):
     return text
 
 
-def parse_task(text, allowed=names.ARM_TASKS + names.SERVING_TASKS):
+def parse_task(text, allowed=ALL_TASKS):
     data = _loads(text)
     _text(data, 'task_id')
     _text(data, 'order_id')
     task = _choice(data, 'task', allowed)
-    if task == names.MAKE:
+    places = load('locations')
+    if task in (names.MAKE, names.ADD):
         _amounts(data, 'steps', allow_zero=False)
-    elif task == names.DELIVER:
-        _choice(data, 'table', load('locations')['tables'])
-    else:
-        _choice(data, 'location', (load('locations')['pickup'],))
+    if task == names.DELIVER:
+        _choice(data, 'table', places['tables'])
+    elif task in (names.LOAD, names.GO_PICKUP):
+        _choice(data, 'location', (places['pickup'],))
+    elif task in (names.ADD, names.DECORATE, names.BRING, names.CLEAR):
+        _choice(data, 'location', (places['assist'],))
+    if task == names.DECORATE:
+        _choice(data, 'decoration', load('decorations'))
+    if task in names.REQUEST_TASKS:
+        _choice(data, 'item', (names.CUP, *load('materials')))
+    if data.get('cup_location') is not None:
+        _choice(data, 'cup_location', (places['assist'],))
     return data
 
 
+# ---------- 로봇 간 요청 (액션) ----------
+
+def make_request(parent, number, sender, to, task, item, location):
+    """로봇용. parent는 지금 하고 있는 작업(goal)이다."""
+    text = dumps({'request_id': f'{parent["task_id"]}-R{number}',
+                  'parent_task_id': parent['task_id'], 'order_id': parent['order_id'],
+                  'from': sender, 'to': to, 'task': task,
+                  'item': item, 'location': location})
+    parse_request(text)
+    return text
+
+
+def parse_request(text):
+    data = _loads(text)
+    for key in ('request_id', 'parent_task_id', 'order_id'):
+        _text(data, key)
+    if _choice(data, 'from', names.ROBOTS) == _choice(data, 'to', names.ROBOTS):
+        raise MessageError('INVALID_FIELD', 'from과 to가 같습니다')
+    parse_task(request_to_task(data), names.REQUEST_TASKS)
+    return data
+
+
+def request_to_task(request):
+    """CafeOS용. 요청을 받을 로봇에게 보낼 작업으로 바꾼다."""
+    return dumps({'task_id': request['request_id'], 'order_id': request['order_id'],
+                  'task': request.get('task'), 'item': request.get('item'),
+                  'location': request.get('location')})
+
+
 def make_result(task_id, error=None, detail='', **fields):
-    """성공이면 error를 비운다. MAKE 성공이면 used(실제 사용량)를 넣는다."""
+    """성공이면 error를 비운다. MAKE와 ADD 성공이면 used(실제 사용량)를 넣는다."""
     return dumps({'task_id': task_id, 'success': error is None, **fields,
                   'error': error, 'detail': detail})
 
 
 def parse_result(text, task=None):
-    """task에 MAKE를 넣으면 used까지 검사한다."""
+    """task에 MAKE나 ADD를 넣으면 used까지 검사한다."""
     data = _loads(text)
     if not isinstance(data.get('success'), bool):
         raise MessageError('INVALID_FIELD', 'success')
@@ -137,7 +178,7 @@ def parse_result(text, task=None):
         _text(data, 'task_id')
         if data.get('error') is not None:
             raise MessageError('INVALID_FIELD', '성공인데 error가 있습니다')
-        if task == names.MAKE:
+        if task in (names.MAKE, names.ADD):
             _amounts(data, 'used', allow_zero=True)
     else:
         _text(data, 'error')

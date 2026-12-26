@@ -2,7 +2,7 @@ import pytest
 
 from cafe_common import messages, names
 from cafe_common.errors import MessageError
-from cafe_common.recipes import build_steps, load
+from cafe_common.recipes import build_steps, load, split_steps
 
 
 def amounts(menu, *options):
@@ -64,3 +64,23 @@ def test_make_result_needs_used():
     with pytest.raises(MessageError):
         messages.parse_result(messages.make_result('T'), names.MAKE)
     messages.parse_result(messages.make_result('T'), names.LOAD)
+    with pytest.raises(MessageError):
+        messages.parse_result(messages.make_result('T'), names.ADD)
+
+
+def test_omx_steps_come_first():
+    for menu in load('recipes'):
+        steps = build_steps(menu)
+        omx, arm = split_steps(steps)
+        assert omx + arm == steps and arm
+
+
+@pytest.mark.parametrize('to, item, location', [
+    (names.OMX, names.CUP, 'LOC-ASSIST-01'),
+    (names.ARM, 'SPOON', 'LOC-ASSIST-01'),
+    (names.ARM, names.CUP, 'LOC-NOPE'),
+])
+def test_bad_request(to, item, location):
+    parent = {'task_id': 'T', 'order_id': 'O'}
+    with pytest.raises(MessageError):
+        messages.make_request(parent, 1, names.OMX, to, names.BRING, item, location)
